@@ -1,0 +1,147 @@
+# CI pipeline for the Temperature Conversion API.
+#
+# Scope is intentionally CI only: restore, build, run xUnit unit tests with
+# code coverage, and run the Pester integration test suite against the API
+# hosted under IIS Express. No deployment/CD stage is included.
+
+trigger:
+  branches:
+    include:
+      - main
+
+pr:
+  branches:
+    include:
+      - main
+
+pool:
+  vmImage: 'windows-latest'
+
+variables:
+  buildConfiguration: 'Release'
+  solution: 'TemperatureConversion.sln'
+  apiProject: 'src/TemperatureConversion.Api/TemperatureConversion.Api.csproj'
+  unitTestProject: 'tests/TemperatureConversion.UnitTests/TemperatureConversion.UnitTests.csproj'
+  pesterVersion: '5.6.1'
+
+stages:
+  - stage: Build
+    displayName: 'Restore & Build'
+    jobs:
+      - job: Build
+        displayName: 'Restore & build solution'
+        steps:
+          - task: UseDotNet@2
+            displayName: 'Use .NET SDK 8.x'
+            inputs:
+              packageType: 'sdk'
+              version: '8.0.x'
+
+          - script: dotnet restore $(solution)
+            displayName: 'dotnet restore'
+
+          - script: dotnet build $(solution) --configuration $(buildConfiguration) --no-restore
+            displayName: 'dotnet build'
+
+  - stage: UnitTests
+    displayName: 'Unit Tests & Coverage'
+    dependsOn: Build
+    jobs:
+      - job: UnitTests
+        displayName: 'xUnit tests with code coverage'
+        steps:
+          - task: UseDotNet@2
+            displayName: 'Use .NET SDK 8.x'
+            inputs:
+              packageType: 'sdk'
+              version: '8.0.x'
+
+          - script: dotnet restore $(solution)
+            displayName: 'dotnet restore'
+
+          - script: >
+              dotnet test $(unitTestProject)
+              --configuration $(buildConfiguration)
+              --logger "trx;LogFileName=unit-tests.trx"
+              --results-directory $(Agent.TempDirectory)/TestResults
+              --collect:"XPlat Code Coverage"
+            displayName: 'dotnet test (xUnit + coverage)'
+
+          - task: PublishTestResults@2
+            displayName: 'Publish unit test results'
+            condition: succeededOrFailed()
+            inputs:
+              testResultsFormat: 'VSTest'
+              testResultsFiles: '$(Agent.TempDirectory)/TestResults/**/unit-tests.trx'
+              testRunTitle: 'Unit Tests'
+
+          - script: dotnet tool install --global dotnet-reportgenerator-globaltool
+            displayName: 'Install ReportGenerator'
+
+          - script: >
+              reportgenerator
+              "-reports:$(Agent.TempDirectory)/TestResults/**/coverage.cobertura.xml"
+              "-targetdir:$(Build.ArtifactStagingDirectory)/CoverageReport"
+              "-reporttypes:Cobertura;HtmlInline_AzurePipelines"
+            displayName: 'Generate code coverage report'
+
+          - task: PublishCodeCoverageResults@2
+            displayName: 'Publish code coverage'
+            inputs:
+              summaryFileLocation: '$(Build.ArtifactStagingDirectory)/CoverageReport/Cobertura.xml'
+
+          - task: PublishBuildArtifacts@1
+            displayName: 'Publish coverage HTML report'
+            inputs:
+              PathtoPublish: '$(Build.ArtifactStagingDirectory)/CoverageReport'
+              ArtifactName: 'CoverageReport'
+
+  - stage: IntegrationTests
+    displayName: 'Integration Tests'
+    dependsOn: Build
+    jobs:
+      - job: IntegrationTests
+        displayName: 'Pester tests against IIS Express'
+        steps:
+          - task: UseDotNet@2
+            displayName: 'Use .NET SDK 8.x'
+            inputs:
+              packageType: 'sdk'
+              version: '8.0.x'
+
+          - script: dotnet restore $(apiProject)
+            displayName: 'dotnet restore (API)'
+
+          - script: dotnet build $(apiProject) --configuration $(buildConfiguration) --no-restore
+            displayName: 'dotnet build (API)'
+
+          - task: PowerShell@2
+            displayName: 'Install Pester $(pesterVersion)'
+            inputs:
+              targetType: 'inline'
+              script: |
+                Install-Module -Name Pester -RequiredVersion $(pesterVersion) -Force -SkipPublisherCheck -Scope CurrentUser
+
+          - task: PowerShell@2
+            displayName: 'Run integration tests'
+            inputs:
+              targetType: 'inline'
+              script: |
+                Import-Module Pester -RequiredVersion $(pesterVersion)
+
+                $config = New-PesterConfiguration
+                $config.Run.Path = 'tests/TemperatureConversion.IntegrationTests'
+                $config.Run.Exit = $true
+                $config.TestResult.Enabled = $true
+                $config.TestResult.OutputFormat = 'NUnitXml'
+                $config.TestResult.OutputPath = '$(Agent.TempDirectory)/integration-tests.xml'
+
+                Invoke-Pester -Configuration $config
+
+          - task: PublishTestResults@2
+            displayName: 'Publish integration test results'
+            condition: succeededOrFailed()
+            inputs:
+              testResultsFormat: 'NUnit'
+              testResultsFiles: '$(Agent.TempDirectory)/integration-tests.xml'
+              testRunTitle: 'Integration Tests'

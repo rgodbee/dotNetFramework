@@ -1,0 +1,22 @@
+meta {
+  name: Convert Fahrenheit to Celsius
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{baseUrl}}/api/temperature/convert?value=212&from=F
+  body: none
+  auth: none
+}
+
+params:query {
+  value: 212
+  from: F
+}
+
+assert {
+  res.status: eq 200
+  res.body.outputValue: eq 100
+  res.body.toScale: eq C
+}

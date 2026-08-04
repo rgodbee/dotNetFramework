@@ -1,0 +1,20 @@
+meta {
+  name: Non-numeric Value (400)
+  type: http
+  seq: 4
+}
+
+get {
+  url: {{baseUrl}}/api/temperature/convert?value=abc&from=F
+  body: none
+  auth: none
+}
+
+params:query {
+  value: abc
+  from: F
+}
+
+assert {
+  res.status: eq 400
+}

@@ -1,0 +1,20 @@
+meta {
+  name: Invalid Scale (400)
+  type: http
+  seq: 3
+}
+
+get {
+  url: {{baseUrl}}/api/temperature/convert?value=100&from=K
+  body: none
+  auth: none
+}
+
+params:query {
+  value: 100
+  from: K
+}
+
+assert {
+  res.status: eq 400
+}
